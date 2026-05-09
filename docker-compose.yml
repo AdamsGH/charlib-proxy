@@ -1,0 +1,54 @@
+services:
+  proxy:
+    build:
+      context: .
+      args:
+        # Set to 1 to bake node-tls-client into the image. Adds ~100MB
+        # but lets the proxy bypass TLS-fingerprint blocks (chub.ai
+        # behind Cloudflare in particular).
+        TLS_IMPERSONATE: ${TLS_IMPERSONATE:-0}
+    image: charlib-proxy:latest
+    container_name: charlib-proxy
+    restart: unless-stopped
+    environment:
+      # Optional shared bearer key. Leave unset for an open proxy.
+      PROXY_KEY: ${PROXY_KEY:-}
+      # Flip on at runtime as well, in case you baked it into the image
+      # but want to toggle between native and undici without rebuilding.
+      TLS_IMPERSONATE: ${TLS_IMPERSONATE:-0}
+      TLS_IMPERSONATE_PROFILE: ${TLS_IMPERSONATE_PROFILE:-chrome_120}
+      # Optional outbound HTTP CONNECT proxy. When set, every upstream
+      # call is routed through it. Use this to lift geo-blocks (e.g.
+      # CharaVault returns 451 from RU IPs without a VPN tunnel).
+      UPSTREAM_PROXY: ${UPSTREAM_PROXY:-}
+    extra_hosts:
+      # Allow UPSTREAM_PROXY=http://host.docker.internal:<port> to reach
+      # a proxy running on the host. Harmless when UPSTREAM_PROXY is unset.
+      - host.docker.internal:host-gateway
+    expose:
+      - "8080"
+    ports:
+      # Direct access for local testing. Comment out in production where
+      # nginx (or your reverse proxy) is the only public surface.
+      - "127.0.0.1:${LOCAL_PORT:-8090}:8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Example nginx reverse proxy with TLS termination + permissive CORS.
+  # Adjust server_name and the cert volume to your domain. If you already
+  # run traefik or caddy, drop this service and use the two-line snippets
+  # in README.md instead.
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: charlib-proxy-nginx
+    restart: unless-stopped
+    depends_on:
+      - proxy
+    ports:
+      - "${PUBLIC_PORT:-8443}:443"
+    volumes:
+      - ./nginx/charlib-proxy.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro

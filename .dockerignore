@@ -1,0 +1,9 @@
+.git
+.gitignore
+.env
+.env.example
+README.md
+node_modules
+nginx
+docker-compose.yml
+*.log
